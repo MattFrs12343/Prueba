@@ -1,0 +1,27 @@
+# Entorno
+.env
+.env.*
+!.env.example
+!.env.production.example
+
+# Dependencias
+/vendor/
+/node_modules/
+gentelella/node_modules/
+gentelella/dist/
+
+# Logs y temporales
+/storage/logs/*.log
+/storage/cache/*
+!/storage/logs/.gitkeep
+!/storage/cache/.gitkeep
+
+# Subidas de usuario
+/public/uploads/*
+!/public/uploads/.gitkeep
+!/public/uploads/.htaccess
+
+# Sistema
+.DS_Store
+Thumbs.db
+*.log
