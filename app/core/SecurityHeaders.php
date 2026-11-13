@@ -21,7 +21,10 @@ final class SecurityHeaders
             'X-Content-Type-Options' => 'nosniff',
             'X-Frame-Options' => 'SAMEORIGIN',
             'Referrer-Policy' => 'strict-origin-when-cross-origin',
-            'Permissions-Policy' => 'camera=(), microphone=(), geolocation=()',
+            // El micrófono se permite en el propio origen para el dictado
+            // por voz del asistente "Vida IA" (solo transcribe a texto,
+            // nunca sube audio). Cámara y geolocalización siguen bloqueadas.
+            'Permissions-Policy' => 'camera=(), microphone=(self), geolocation=()',
             'Cross-Origin-Opener-Policy' => 'same-origin',
             'X-Permitted-Cross-Domain-Policies' => 'none',
         ];
