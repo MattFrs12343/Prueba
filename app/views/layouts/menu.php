@@ -6,7 +6,10 @@
  * @var string $active
  */
 
-$rol = (string) ($user['rol'] ?? '');
+// OJO: este archivo se incluye con `require` dentro de gentelella.php, por lo
+// que comparte su scope. Se usa `$menuRol` (no `$rol`) para no pisar la
+// variable del layout, que otros bloques posteriores siguen necesitando.
+$menuRol = (string) ($user['rol'] ?? '');
 $activo = $active ?? '';
 
 $menus = [
@@ -67,15 +70,15 @@ $menus = [
     ],
 ];
 
-if ($rol === 'super_admin') {
-    $rol = 'admin';
+if ($menuRol === 'super_admin') {
+    $menuRol = 'admin';
 }
 
-if ($rol === 'recepcionista' || $rol === 'recepcionista_medico') {
-    $rol = 'recepcion';
+if ($menuRol === 'recepcionista' || $menuRol === 'recepcionista_medico') {
+    $menuRol = 'recepcion';
 }
 
-$grupos = $menus[$rol] ?? [];
+$grupos = $menus[$menuRol] ?? [];
 $esRecepcionMedico = (string) ($user['rol'] ?? '') === 'recepcionista_medico';
 $medicoIds = array_values(array_filter(
     array_map('intval', (array) ($user['medico_ids'] ?? [])),
