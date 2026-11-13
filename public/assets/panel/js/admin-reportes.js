@@ -21,6 +21,7 @@ export default function initAdminReportes() {
     const hastaInput = $('[data-reporte-hasta]');
     const apply = $('[data-reporte-apply]');
     const exportButton = $('[data-reporte-export]');
+    const exportPdfButton = $('[data-reporte-export-pdf]');
     const especialidadesBox = $('[data-reporte-especialidades]');
     const medicosBody = $('[data-reporte-medicos]');
     const estadosBox = $('[data-reporte-estados]');
@@ -240,6 +241,11 @@ export default function initAdminReportes() {
     });
 
     exportButton?.addEventListener('click', exportCsv);
+
+    exportPdfButton?.addEventListener('click', () => {
+        const params = new URLSearchParams({ desde: state.desde, hasta: state.hasta });
+        window.open(`/api/reportes/citas-por-medico/pdf?${params.toString()}`, '_blank');
+    });
 
     load();
 }

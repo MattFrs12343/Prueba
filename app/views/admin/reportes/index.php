@@ -12,6 +12,10 @@
             <span class="btn-icon" aria-hidden="true"><svg class="icon"><use href="#i-download"></use></svg></span>
             Exportar CSV
         </button>
+        <button class="btn btn-ghost btn-sm" type="button" data-reporte-export-pdf>
+            <span class="btn-icon" aria-hidden="true"><svg class="icon"><use href="#i-download"></use></svg></span>
+            Exportar PDF
+        </button>
     </div>
 </header>
 

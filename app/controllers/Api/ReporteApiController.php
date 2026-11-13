@@ -10,6 +10,8 @@ use App\Core\Response;
 use App\Models\CitaModel;
 use App\Models\MedicoModel;
 use App\Models\ReporteModel;
+use Dompdf\Dompdf;
+use Dompdf\Options;
 
 final class ReporteApiController extends AdminApiController
 {
@@ -257,6 +259,41 @@ final class ReporteApiController extends AdminApiController
     }
 
     /**
+     * Exporta cualquiera de los reportes a PDF (tabla simple).
+     *
+     * @param array<string, string> $params
+     */
+    public function pdf(Request $request, array $params): Response
+    {
+        $this->asegurarRoles('admin', 'super_admin');
+        $tipo = strtolower(trim((string) ($params['tipo'] ?? '')));
+
+        $titulos = [
+            'citas' => 'Citas del período',
+            'citas-por-medico' => 'Citas por médico',
+            'citas-por-especialidad' => 'Citas por especialidad',
+            'citas-por-estado' => 'Citas por estado',
+            'pacientes' => 'Pacientes registrados',
+            'asistencia' => 'Asistencia',
+            'agenda-diaria' => 'Agenda diaria',
+        ];
+
+        if (!array_key_exists($tipo, $titulos)) {
+            throw new HttpException(404, 'El reporte solicitado no existe.', [], 'NOT_FOUND');
+        }
+
+        [$columnas, $filas] = $this->datosCsv($tipo, $request);
+        $pdf = $this->generarPdf($titulos[$tipo], $columnas, $filas);
+        $nombre = 'reporte-' . $tipo . '-' . date('Ymd-His') . '.pdf';
+
+        return new Response($pdf, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="' . $nombre . '"',
+            'Cache-Control' => 'no-store',
+        ]);
+    }
+
+    /**
      * @return array{0: array<int, string>, 1: array<int, array<int, mixed>>}
      */
     private function datosCsv(string $tipo, Request $request): array
@@ -415,6 +452,61 @@ final class ReporteApiController extends AdminApiController
         fclose($handle);
 
         return "\xEF\xBB\xBF" . ($contenido === false ? '' : $contenido);
+    }
+
+    /** @param array<int, string> $columnas @param array<int, array<int, mixed>> $filas */
+    private function generarPdf(string $titulo, array $columnas, array $filas): string
+    {
+        $options = new Options();
+        $options->set('isRemoteEnabled', false);
+        $options->set('defaultFont', 'Helvetica');
+
+        $dompdf = new Dompdf($options);
+        $dompdf->setPaper('A4', 'landscape');
+        $dompdf->loadHtml($this->htmlReporte($titulo, $columnas, $filas), 'UTF-8');
+        $dompdf->render();
+
+        return $dompdf->output();
+    }
+
+    /** @param array<int, string> $columnas @param array<int, array<int, mixed>> $filas */
+    private function htmlReporte(string $titulo, array $columnas, array $filas): string
+    {
+        $encabezados = implode('', array_map(
+            fn (string $columna): string => '<th>' . e(str_replace('_', ' ', $columna)) . '</th>',
+            $columnas
+        ));
+
+        $cuerpo = implode('', array_map(
+            fn (array $fila): string => '<tr>' . implode(
+                '',
+                array_map(fn (mixed $valor): string => '<td>' . e($this->csvValor($valor)) . '</td>', $fila)
+            ) . '</tr>',
+            $filas
+        ));
+
+        return <<<HTML
+            <html>
+            <head><meta charset="UTF-8"><style>
+                body { font-family: Helvetica, Arial, sans-serif; color: #10221E; }
+                h1 { font-size: 16px; margin-bottom: 2px; }
+                p.fecha { font-size: 10px; color: #5B6B67; margin-top: 0; }
+                table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+                th, td { border: 1px solid #D8E2DF; padding: 4px 6px; font-size: 9px; text-align: left; }
+                th { background: #EAF4F1; text-transform: uppercase; }
+            </style></head>
+            <body>
+                <h1>Clínica Vida Salud — {$titulo}</h1>
+                <p class="fecha">Generado el {$this->fechaActual()}</p>
+                <table><thead><tr>{$encabezados}</tr></thead><tbody>{$cuerpo}</tbody></table>
+            </body>
+            </html>
+            HTML;
+    }
+
+    private function fechaActual(): string
+    {
+        return date('d/m/Y H:i');
     }
 
     private function csvValor(mixed $valor): string
