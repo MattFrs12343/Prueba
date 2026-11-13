@@ -33,14 +33,14 @@ final class ReporteApiController extends AdminApiController
 
     public function citas(Request $request): Response
     {
-        $this->asegurarRoles('admin', 'super_admin');
+        $this->asegurarRoles('admin', 'super_admin', 'recepcionista');
 
         return $this->citasApi->citasDelMes($request);
     }
 
     public function citasPorMedico(Request $request): Response
     {
-        $this->asegurarRoles('admin', 'super_admin');
+        $this->asegurarRoles('admin', 'super_admin', 'recepcionista');
         $rango = $this->rango($request);
         $data = $this->reportes->citasPorMedico($rango['desde'], $rango['hasta']);
 
@@ -53,7 +53,7 @@ final class ReporteApiController extends AdminApiController
 
     public function citasPorEspecialidad(Request $request): Response
     {
-        $this->asegurarRoles('admin', 'super_admin');
+        $this->asegurarRoles('admin', 'super_admin', 'recepcionista');
         $rango = $this->rango($request);
         $data = $this->reportes->citasPorEspecialidad($rango['desde'], $rango['hasta']);
 
@@ -66,7 +66,7 @@ final class ReporteApiController extends AdminApiController
 
     public function citasPorEstado(Request $request): Response
     {
-        $this->asegurarRoles('admin', 'super_admin');
+        $this->asegurarRoles('admin', 'super_admin', 'recepcionista');
         $rango = $this->rango($request);
         $data = $this->reportes->citasPorEstado($rango['desde'], $rango['hasta']);
 
@@ -79,7 +79,7 @@ final class ReporteApiController extends AdminApiController
 
     public function pacientes(Request $request): Response
     {
-        $this->asegurarRoles('admin', 'super_admin');
+        $this->asegurarRoles('admin', 'super_admin', 'recepcionista');
         $rango = $this->rango($request);
         $resultado = $this->reportes->pacientesRegistrados($rango['desde'], $rango['hasta']);
 
@@ -92,7 +92,7 @@ final class ReporteApiController extends AdminApiController
 
     public function asistencia(Request $request): Response
     {
-        $this->asegurarRoles('admin', 'super_admin');
+        $this->asegurarRoles('admin', 'super_admin', 'recepcionista');
         $rango = $this->rango($request);
         $data = $this->reportes->asistencia($rango['desde'], $rango['hasta']);
         $base = $data['atendidas'] + $data['inasistencias'];
@@ -108,7 +108,7 @@ final class ReporteApiController extends AdminApiController
 
     public function agendaDiaria(Request $request): Response
     {
-        $this->asegurarRoles('admin', 'super_admin');
+        $this->asegurarRoles('admin', 'super_admin', 'recepcionista');
         $medicoId = $this->queryId($request, 'medico');
 
         if ($medicoId === null) {
@@ -232,7 +232,7 @@ final class ReporteApiController extends AdminApiController
      */
     public function csv(Request $request, array $params): Response
     {
-        $this->asegurarRoles('admin', 'super_admin');
+        $this->asegurarRoles('admin', 'super_admin', 'recepcionista');
         $tipo = strtolower(trim((string) ($params['tipo'] ?? '')));
 
         if (!in_array($tipo, [
@@ -265,7 +265,7 @@ final class ReporteApiController extends AdminApiController
      */
     public function pdf(Request $request, array $params): Response
     {
-        $this->asegurarRoles('admin', 'super_admin');
+        $this->asegurarRoles('admin', 'super_admin', 'recepcionista');
         $tipo = strtolower(trim((string) ($params['tipo'] ?? '')));
 
         $titulos = [

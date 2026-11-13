@@ -75,7 +75,7 @@ $panelData = [
     <link rel="stylesheet" href="<?= e(asset('landing/css/base.css')) ?>">
     <link rel="stylesheet" href="<?= e(asset('panel/css/panel.css')) ?>">
     <link rel="stylesheet" href="<?= e(asset('panel/css/print.css')) ?>" media="print">
-    <?php if ($rol === 'super_admin'): ?>
+    <?php if (in_array($rol, ['super_admin', 'recepcionista'], true)): ?>
         <link rel="stylesheet" href="<?= e(asset('panel/css/ai-assistant.css')) ?>">
     <?php endif; ?>
     <script>window.PANEL = <?= json_encode($panelData, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;</script>
@@ -234,7 +234,7 @@ $panelData = [
 
 <div class="toast-stack" data-toast-stack aria-live="polite" aria-atomic="false"></div>
 
-<?php if ($rol === 'super_admin'): ?>
+<?php if (in_array($rol, ['super_admin', 'recepcionista'], true)): ?>
     <?php require app_path('views/partials/panel/ai-assistant.php'); ?>
 <?php endif; ?>
 
@@ -242,7 +242,7 @@ $panelData = [
 <?php if (!empty($script)): ?>
     <script type="module" src="<?= e(asset((string) $script)) ?>"></script>
 <?php endif; ?>
-<?php if ($rol === 'super_admin'): ?>
+<?php if (in_array($rol, ['super_admin', 'recepcionista'], true)): ?>
     <script type="module" src="<?= e(asset('panel/js/ai-assistant.js')) ?>"></script>
 <?php endif; ?>
 </body>

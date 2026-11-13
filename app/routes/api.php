@@ -166,15 +166,15 @@ $router->group('/api', static function ($router): void {
     $router->get('/medicos/{medico}/agenda/dia', [AgendaApiController::class, 'dia'], ['role:admin,super_admin,recepcionista,recepcionista_medico,medico']);
     $router->get('/pacientes/{paciente}/historial', [AgendaApiController::class, 'historialPaciente'], ['role:admin,super_admin,recepcionista,recepcionista_medico,medico,paciente']);
 
-    $router->get('/reportes/citas', [ReporteApiController::class, 'citas'], ['role:admin,super_admin']);
-    $router->get('/reportes/citas-por-medico', [ReporteApiController::class, 'citasPorMedico'], ['role:admin,super_admin']);
-    $router->get('/reportes/citas-por-especialidad', [ReporteApiController::class, 'citasPorEspecialidad'], ['role:admin,super_admin']);
-    $router->get('/reportes/citas-por-estado', [ReporteApiController::class, 'citasPorEstado'], ['role:admin,super_admin']);
-    $router->get('/reportes/pacientes', [ReporteApiController::class, 'pacientes'], ['role:admin,super_admin']);
-    $router->get('/reportes/asistencia', [ReporteApiController::class, 'asistencia'], ['role:admin,super_admin']);
-    $router->get('/reportes/agenda-diaria', [ReporteApiController::class, 'agendaDiaria'], ['role:admin,super_admin']);
-    $router->get('/reportes/{tipo}/csv', [ReporteApiController::class, 'csv'], ['role:admin,super_admin']);
-    $router->get('/reportes/{tipo}/pdf', [ReporteApiController::class, 'pdf'], ['role:admin,super_admin']);
+    $router->get('/reportes/citas', [ReporteApiController::class, 'citas'], ['role:admin,super_admin,recepcionista']);
+    $router->get('/reportes/citas-por-medico', [ReporteApiController::class, 'citasPorMedico'], ['role:admin,super_admin,recepcionista']);
+    $router->get('/reportes/citas-por-especialidad', [ReporteApiController::class, 'citasPorEspecialidad'], ['role:admin,super_admin,recepcionista']);
+    $router->get('/reportes/citas-por-estado', [ReporteApiController::class, 'citasPorEstado'], ['role:admin,super_admin,recepcionista']);
+    $router->get('/reportes/pacientes', [ReporteApiController::class, 'pacientes'], ['role:admin,super_admin,recepcionista']);
+    $router->get('/reportes/asistencia', [ReporteApiController::class, 'asistencia'], ['role:admin,super_admin,recepcionista']);
+    $router->get('/reportes/agenda-diaria', [ReporteApiController::class, 'agendaDiaria'], ['role:admin,super_admin,recepcionista']);
+    $router->get('/reportes/{tipo}/csv', [ReporteApiController::class, 'csv'], ['role:admin,super_admin,recepcionista']);
+    $router->get('/reportes/{tipo}/pdf', [ReporteApiController::class, 'pdf'], ['role:admin,super_admin,recepcionista']);
     $router->get('/dashboard/admin', [ReporteApiController::class, 'dashboardAdmin'], ['role:admin,super_admin']);
     $router->get('/dashboard/medico', [ReporteApiController::class, 'dashboardMedico'], ['role:medico']);
 
