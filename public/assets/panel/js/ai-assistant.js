@@ -1,39 +1,51 @@
-import { $, escapeHtml, openModal, closeModal } from './app.js';
+import { $, escapeHtml, openModal, closeModal, apiFetch, formatDateNumeric, formatTimeValue } from './app.js';
+import { renderView } from './ai/render.js';
+import {
+    ROLE_LABELS,
+    capabilitiesFor,
+    matchCapability,
+    resolveMedico,
+    resolvePaciente,
+} from './ai/catalog.js';
+import {
+    normalize,
+    detectEstado,
+    detectEstadoRegistro,
+    detectFormat,
+    detectHoraEn,
+    detectMetodo,
+    detectMonto,
+    detectMotivo,
+    detectPeriod,
+    detectReferenciaPago,
+    detectReportType,
+    detectRol,
+    detectTabla,
+    detectTipoExamen,
+    extractMedicoQuery,
+    extractPacienteQuery,
+    stripQuery,
+} from './ai/text.js';
 
 /**
- * "Vida IA" — asistente simulado disponible para super_admin y recepcionista.
+ * Vida IA — asistente del panel.
  *
- * No hay modelo de lenguaje real detrás: es un árbol de reglas por palabras
- * clave (mismo espíritu que el chatbot "Dr. Alex" del kiosco) que, cuando
- * reconoce una solicitud de reporte, llama a los endpoints reales
- * `/api/reportes/{tipo}/pdf|csv` que ya existen. La animación de
- * "pensando/analizando/estructurando" es puramente cosmética.
- *
- * Si falta el formato o el período, el asistente pregunta en vez de asumir
- * un valor por defecto — solo genera directo cuando el usuario ya dio todo
- * en el mismo mensaje.
+ * Motor propio de intenciones (sin LLM): cada perfil ve únicamente las
+ * capacidades de las secciones que tiene en su sidebar. Las consultas se
+ * hacen contra la API real con la sesión del usuario, así que el backend
+ * sigue siendo la última barrera de permisos.
  */
 
-const REPORT_LABELS = {
-    'citas': 'Citas del período',
-    'citas-por-medico': 'Citas por médico',
-    'citas-por-especialidad': 'Citas por especialidad',
-    'citas-por-estado': 'Citas por estado',
-    'pacientes': 'Pacientes registrados',
-    'asistencia': 'Asistencia',
-    'agenda-diaria': 'Agenda diaria',
-};
+const PANEL = window.PANEL || {};
+const ROLE = String(PANEL.role || document.body.dataset.role || '');
+const MENU = Array.isArray(PANEL.menu) ? PANEL.menu : [];
+const MENU_KEYS = MENU.map((item) => item.key);
+const TODAY = PANEL.today || document.body.dataset.today || new Date().toISOString().slice(0, 10);
+const CAPABILITIES = capabilitiesFor(ROLE, MENU_KEYS);
 
-const THINKING_STEPS = ['Pensando', 'Analizando', 'Estructurando'];
-
-const MESES = {
-    enero: 0, febrero: 1, marzo: 2, abril: 3, mayo: 4, junio: 5,
-    julio: 6, agosto: 7, septiembre: 8, setiembre: 8, octubre: 9,
-    noviembre: 10, diciembre: 11,
-};
-
-// Tolera transcripciones imperfectas de "CSV" por voz: csv, csb, ccb, ssb...
-const FUZZY_CSV = /\b[cs][cs][bv]\b/i;
+const HELP = /^(ayuda|que puedes hacer|qué puedes hacer|capacidades|opciones|comandos)$/;
+const RESET = /^(cancelar|olvidalo|olvídalo|reinicia|reiniciar|empezar de nuevo|nueva consulta|borra)$/;
+const GREETING = /^(hola|buenas|buenos dias|buenos días|buenas tardes|buenas noches)$/;
 
 export default function initAiAssistant() {
     const fab = $('[data-ai-chat-open]');
@@ -50,46 +62,97 @@ export default function initAiAssistant() {
     const state = {
         greeted: false,
         busy: false,
-        pending: null, // { tipo, formato, periodo, medico, etapa }
+        pending: null, // { cap, slots, missing }
+        choice: null, // { cap, slots, key, candidates }
+        confirmation: null, // { cap, slots, bubble, token }
     };
 
     const scrollToEnd = () => {
         log.scrollTop = log.scrollHeight;
     };
 
-    const addMessage = (role, html) => {
+    const addMessage = (kind, html) => {
         const bubble = document.createElement('div');
-        bubble.className = `ai-msg ai-msg-${role}`;
+        bubble.className = `ai-msg ai-msg-${kind}`;
         bubble.innerHTML = html;
         log.appendChild(bubble);
         scrollToEnd();
+
         return bubble;
     };
 
-    const addThinking = () => {
-        const bubble = addMessage('bot ai-msg-thinking', '');
-        let step = 0;
+    const addChips = (chips, onPick) => {
+        if (chips.length === 0) {
+            return;
+        }
 
-        const render = () => {
-            bubble.innerHTML = `${THINKING_STEPS[step]}<span class="ai-dot"></span><span class="ai-dot"></span><span class="ai-dot"></span>`;
-        };
+        const wrap = document.createElement('div');
+        wrap.className = 'ai-chips';
 
-        render();
-        const timer = window.setInterval(() => {
-            step = (step + 1) % THINKING_STEPS.length;
-            render();
-        }, 550);
+        chips.forEach((chip) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'ai-chip';
+            button.textContent = chip.label;
+            button.addEventListener('click', () => {
+                wrap.remove();
+                onPick(chip.value ?? chip.label);
+            });
+            wrap.appendChild(button);
+        });
+
+        log.appendChild(wrap);
+        scrollToEnd();
+    };
+
+    const addThinking = (label = 'Consultando') => {
+        const bubble = addMessage(
+            'bot ai-msg-thinking',
+            `${escapeHtml(label)}<span class="ai-dot"></span><span class="ai-dot"></span><span class="ai-dot"></span>`
+        );
 
         return {
-            stop: () => window.clearInterval(timer),
             replaceWith: (html) => {
-                window.clearInterval(timer);
-                bubble.className = 'ai-msg ai-msg-bot';
+                bubble.className = 'ai-msg ai-msg-bot ai-msg-rich';
                 bubble.innerHTML = html;
                 scrollToEnd();
             },
         };
     };
+
+    const delay = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+    const todayPeriod = () => ({ desde: TODAY, hasta: TODAY, etiqueta: 'de hoy', tipo: 'dia' });
+
+    const quickChips = () => {
+        const seen = new Set();
+        const chips = [];
+
+        CAPABILITIES.forEach((capability) => {
+            if (!capability.chip || seen.has(capability.chip)) {
+                return;
+            }
+
+            seen.add(capability.chip);
+            chips.push({ label: capability.chip, value: capability.example || capability.chip });
+        });
+
+        return chips.slice(0, 5);
+    };
+
+    const menuGroups = () => {
+        const groups = new Map();
+
+        MENU.forEach((item) => {
+            if (!groups.has(item.group)) {
+                groups.set(item.group, item.label);
+            }
+        });
+
+        return [...groups.keys()];
+    };
+
+    /* Saludo / ayuda ------------------------------------------------------- */
 
     const greet = () => {
         if (state.greeted) {
@@ -97,286 +160,627 @@ export default function initAiAssistant() {
         }
 
         state.greeted = true;
+
+        const nombre = PANEL.name ? String(PANEL.name).split(/\s+/)[0] : '';
+        const saludo = nombre ? `Hola, ${escapeHtml(nombre)}.` : 'Hola.';
+        const rol = ROLE_LABELS[ROLE] || 'tu perfil';
+
         addMessage(
             'bot',
-            'Buen día. Soy <strong>Vida IA</strong>, el asistente de reportes del panel.<br><br>' +
-            'Puedo generar: citas por médico, por especialidad, por estado, pacientes registrados, ' +
-            'asistencia y agenda diaria — en <strong>PDF</strong> o <strong>CSV</strong>.<br><br>' +
-            'Por ejemplo: <em>"Hazme un reporte de citas por médico del mes en PDF"</em>. Si me falta algún ' +
-            'dato te lo voy a preguntar. Fuera de generar reportes, mis capacidades son limitadas.'
+            `${saludo} Soy <strong>Vida IA</strong>, el asistente de Clínica Vida Salud.<br>` +
+            `Estoy aquí para ayudarte con las tareas de tu perfil (<strong>${escapeHtml(rol)}</strong>) dentro del sistema.<br><br>` +
+            'Puedo indicarte qué acciones tienes disponibles, consultar información y realizar gestiones habilitadas. ' +
+            'Si necesitas algo, dímelo y te guiaré; si falta un dato, te lo preguntaré.'
         );
+
+        addChips(quickChips(), (value) => enviar(value));
     };
 
-    /* Interpretación por palabras clave --------------------------------- */
-
-    const detectarTipo = (texto) => {
-        if (/especialidad/.test(texto)) return 'citas-por-especialidad';
-        if (/\bestados?\b/.test(texto)) return 'citas-por-estado';
-        if (/m[ée]dicos?/.test(texto)) return 'citas-por-medico';
-        if (/inasistencia|asistencia/.test(texto)) return 'asistencia';
-        if (/agenda/.test(texto)) return 'agenda-diaria';
-        if (/pacientes?/.test(texto)) return 'pacientes';
-        if (/citas?|reporte/.test(texto)) return 'citas-por-medico';
-        return null;
-    };
-
-    const detectarFormatoExplicito = (texto) => {
-        if (FUZZY_CSV.test(texto)) return 'csv';
-        if (/\bpdf\b/.test(texto)) return 'pdf';
-        return null;
-    };
-
-    const iso = (date) => date.toISOString().slice(0, 10);
-
-    const detectarPeriodoExplicito = (texto) => {
-        const hoy = new Date();
-
-        const isoMatches = texto.match(/\d{4}-\d{2}-\d{2}/g);
-        if (isoMatches && isoMatches.length >= 2) {
-            return { desde: isoMatches[0], hasta: isoMatches[1], etiqueta: `del ${isoMatches[0]} al ${isoMatches[1]}` };
-        }
-
-        const rango = texto.match(/(\d{1,2})\s*(?:de\s+)?([a-záéíóúñ]+)?\s*(?:al|hasta)\s*(\d{1,2})\s*(?:de\s+)?([a-záéíóúñ]+)/i);
-        if (rango) {
-            const [, d1, m1, d2, m2] = rango;
-            const mesNombre = (m2 || m1 || '').toLowerCase();
-            const mesIdx = MESES[mesNombre];
-
-            if (mesIdx !== undefined) {
-                const anio = hoy.getFullYear();
-                const desde = new Date(anio, mesIdx, parseInt(d1, 10));
-                const hasta = new Date(anio, mesIdx, parseInt(d2, 10));
-                return { desde: iso(desde), hasta: iso(hasta), etiqueta: `del ${d1} al ${d2} de ${mesNombre}` };
-            }
-        }
-
-        if (/\bhoy\b|del d[ií]a/.test(texto)) {
-            return { desde: iso(hoy), hasta: iso(hoy), etiqueta: 'de hoy' };
-        }
-
-        if (/semana/.test(texto)) {
-            const desde = new Date(hoy);
-            desde.setDate(desde.getDate() - 6);
-            return { desde: iso(desde), hasta: iso(hoy), etiqueta: 'de la última semana' };
-        }
-
-        if (/\bmes\b|mensual/.test(texto)) {
-            const primerDia = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
-            return { desde: iso(primerDia), hasta: iso(hoy), etiqueta: 'del mes actual' };
-        }
-
-        return null;
-    };
-
-    const esSolicitudReporte = (texto) => /reporte|repórtame|rep[oó]rtame/.test(texto)
-        || /h[aá]zme|dame|gen[eé]rame|necesito/.test(texto);
-
-    const buscarMedicoPorNombre = async (texto) => {
-        const limpio = texto
-            .replace(/reporte|agenda|diaria|de|del|la|el|hoy|en|pdf|csv|h[aá]zme|dame/gi, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-
-        if (limpio.length < 3) {
-            return null;
-        }
-
-        try {
-            const { apiFetch } = await import('./app.js');
-            const response = await apiFetch(`/api/medicos?q=${encodeURIComponent(limpio)}&per_page=1`);
-            const medico = Array.isArray(response?.data) ? response.data[0] : null;
-            return medico ? { id: medico.id, nombre: `${medico.nombres} ${medico.apellidos}` } : null;
-        } catch (error) {
-            return null;
-        }
-    };
-
-    const descargarReporte = async (tipo, formato, params) => {
-        const query = new URLSearchParams(params);
-        const url = `/api/reportes/${tipo}/${formato}?${query.toString()}`;
-        const response = await fetch(url, { credentials: 'same-origin' });
-
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
-        }
-
-        const blob = await response.blob();
-        const disposicion = response.headers.get('content-disposition') || '';
-        const match = disposicion.match(/filename="([^"]+)"/);
-        const nombre = match ? match[1] : `reporte-${tipo}.${formato}`;
-        const blobUrl = URL.createObjectURL(blob);
-
-        return { blobUrl, nombre, size: blob.size };
-    };
-
-    const responderLimitacion = () => {
-        addMessage(
-            'bot',
-            'No logré identificar un reporte en ese mensaje. Puedo generar: citas, citas por médico, ' +
-            'por especialidad, por estado, pacientes registrados, asistencia o agenda diaria — en PDF o CSV. ' +
-            '¿Puedes reformular tu solicitud mencionando alguno de esos reportes?'
-        );
-    };
-
-    /* Generación final una vez completos los datos ----------------------- */
-
-    const generar = async (pedido) => {
-        const { tipo, formato, periodo, medico } = pedido;
-        const thinking = addThinking();
-
-        try {
-            let params;
-            let etiquetaPeriodo;
-
-            if (tipo === 'agenda-diaria') {
-                params = { medico: medico.id, fecha: new Date().toISOString().slice(0, 10) };
-                etiquetaPeriodo = `de hoy, Dr(a). ${medico.nombre}`;
-            } else {
-                params = { desde: periodo.desde, hasta: periodo.hasta };
-                etiquetaPeriodo = periodo.etiqueta;
-            }
-
-            await new Promise((resolve) => window.setTimeout(resolve, 1600));
-
-            const { blobUrl, nombre, size } = await descargarReporte(tipo, formato, params);
-            const kb = Math.max(1, Math.round(size / 1024));
-
-            thinking.replaceWith(
-                `Listo. Generé el reporte <strong>${escapeHtml(REPORT_LABELS[tipo] || tipo)}</strong> ${escapeHtml(etiquetaPeriodo)} en ${formato.toUpperCase()}.` +
-                `<div class="ai-msg-report">` +
-                `<svg class="icon" aria-hidden="true" width="18" height="18"><use href="#i-download"></use></svg>` +
-                `<a href="${blobUrl}" download="${escapeHtml(nombre)}">${escapeHtml(nombre)}</a>` +
-                `<small>(${kb} KB)</small>` +
-                `</div>`
-            );
-        } catch (error) {
-            thinking.replaceWith('No pude generar el reporte en este momento. Intenta de nuevo en unos segundos.');
-        }
-    };
-
-    /* Continúa un pedido una vez se completan formato/período/médico ----- */
-
-    const continuarPedido = (pedido) => {
-        if (pedido.tipo === 'agenda-diaria') {
-            if (!pedido.medico) {
-                state.pending = { ...pedido, etapa: 'medico' };
-                addMessage('bot', '¿De qué médico necesitas la agenda diaria?');
-                return;
-            }
-
-            if (!pedido.formato) {
-                state.pending = { ...pedido, etapa: 'formato' };
-                addMessage('bot', '¿En qué formato lo prefieres, PDF o CSV?');
-                return;
-            }
-
-            state.pending = null;
-            generar(pedido);
-            return;
-        }
-
-        if (!pedido.formato) {
-            state.pending = { ...pedido, etapa: 'formato' };
-            addMessage('bot', '¿En qué formato quieres el reporte: PDF o CSV?');
-            return;
-        }
-
-        if (!pedido.periodo) {
-            state.pending = { ...pedido, etapa: 'periodo' };
+    const showHelp = () => {
+        if (CAPABILITIES.length === 0) {
             addMessage(
                 'bot',
-                '¿De qué período? Puede ser de hoy, de la última semana, del último mes, o dime un rango ' +
-                'de fechas, por ejemplo <em>"del 1 al 15 de noviembre"</em>.'
+                'Tu perfil no tiene acciones habilitadas en este asistente. ' +
+                'Si crees que falta un acceso, consulta con un administrador.'
             );
+            return;
+        }
+
+        const rol = ROLE_LABELS[ROLE] || 'tu perfil';
+        const seen = new Set();
+        const rows = CAPABILITIES
+            .filter((capability) => capability.chip && !seen.has(capability.chip) && seen.add(capability.chip))
+            .map((capability) => `<li>${escapeHtml(capability.chip)}</li>`)
+            .join('');
+
+        addMessage(
+            'bot',
+            `En tu perfil (<strong>${escapeHtml(rol)}</strong>) puedo ayudarte con lo siguiente:<br>` +
+            `<ul class="ai-help">${rows}</ul>` +
+            '<strong>Limitaciones:</strong> solo puedo realizar acciones y consultas disponibles en tu perfil dentro de Clínica Vida Salud. ' +
+            'No tengo acceso a información externa ni a temas fuera del sistema (por ejemplo, clima, noticias u otros asuntos no relacionados).'
+        );
+
+        addChips(quickChips(), (value) => enviar(value));
+    };
+
+    const showFallback = () => {
+        const rol = ROLE_LABELS[ROLE] || 'tu perfil';
+
+        addMessage(
+            'bot',
+            'No puedo ayudarte con esa solicitud porque está fuera de mis funciones programadas como asistente de software médico de Clínica Vida Salud. ' +
+            'No respondo consultas externas o ajenas al sistema (por ejemplo, clima, noticias u otros temas no relacionados).<br><br>' +
+            `Si lo deseas, puedo asistirte con las tareas disponibles para tu perfil (<strong>${escapeHtml(rol)}</strong>). ` +
+            'Escribe <strong>"ayuda"</strong> para ver lo que puedo hacer o elige una opción:'
+        );
+
+        addChips(quickChips(), (value) => enviar(value));
+    };
+
+    /* Slots ---------------------------------------------------------------- */
+
+    const slotValue = async (capability, key, definition, raw, direct = false) => {
+        switch (definition.parse) {
+            case 'periodo':
+                return { value: detectPeriod(raw, TODAY) };
+            case 'estado':
+                return { value: detectEstado(raw) };
+            case 'estadoRegistro':
+                return { value: detectEstadoRegistro(raw) };
+            case 'fecha': {
+                const periodo = detectPeriod(raw, TODAY);
+
+                return { value: periodo?.tipo === 'dia' ? periodo.desde : null };
+            }
+            case 'hora':
+                return { value: detectHoraEn(raw) };
+            case 'motivo': {
+                const detected = detectMotivo(raw);
+
+                if (detected) {
+                    return { value: detected };
+                }
+
+                // Si estamos preguntando por el motivo, la respuesta completa
+                // del usuario es válida ("no puede asistir").
+                if (direct) {
+                    const text = String(raw || '').trim();
+
+                    return { value: text.length >= 3 ? text : null };
+                }
+
+                return { value: null };
+            }
+            case 'monto':
+                return { value: detectMonto(raw) };
+            case 'metodo': {
+                const detected = detectMetodo(raw);
+
+                if (detected) {
+                    return { value: detected };
+                }
+
+                if (direct) {
+                    const text = normalize(raw);
+
+                    if (/^efectivo$|^visa$|^mastercard$/.test(text)) {
+                        return { value: text };
+                    }
+                }
+
+                return { value: null };
+            }
+            case 'referencia': {
+                const detected = detectReferenciaPago(raw);
+
+                if (detected) {
+                    return { value: detected };
+                }
+
+                if (direct) {
+                    const text = String(raw || '').trim();
+                    const lowered = normalize(text);
+
+                    if (/^(no|ninguna|ninguno|sin referencia|omitir|saltar)$/.test(lowered)) {
+                        return { value: '' };
+                    }
+
+                    if (text.length >= 2 && text.length <= 150) {
+                        return { value: text };
+                    }
+                }
+
+                return { value: null };
+            }
+            case 'formato':
+                return { value: detectFormat(raw) };
+            case 'reporte':
+                return { value: detectReportType(raw) };
+            case 'tipoExamen':
+                return { value: detectTipoExamen(raw) };
+            case 'rol':
+                return { value: detectRol(raw) };
+            case 'tabla':
+                return { value: detectTabla(raw) };
+            case 'texto': {
+                const text = stripQuery(raw, definition.stop || []);
+
+                return { value: text.length >= 2 ? text : null };
+            }
+            case 'medico': {
+                const query = extractMedicoQuery(raw, definition.strict === true);
+
+                if (!query) {
+                    return definition.defaultSelf
+                        ? resolveMedico('', { api: apiFetch, role: ROLE, panel: PANEL })
+                        : { value: null };
+                }
+
+                return resolveMedico(query, { api: apiFetch, role: ROLE, panel: PANEL });
+            }
+            case 'paciente': {
+                const query = extractPacienteQuery(raw);
+
+                return query
+                    ? resolvePaciente(query, { api: apiFetch })
+                    : { value: null };
+            }
+            default:
+                return { value: null };
+        }
+    };
+
+    const requirementsOf = (capability, slots) => {
+        if (typeof capability.requirements === 'function') {
+            return capability.requirements(slots);
+        }
+
+        return capability.required || [];
+    };
+
+    const applyDefaults = async (capability, slots, candidates) => {
+        for (const [key, definition] of Object.entries(capability.slots || {})) {
+            if (slots[key]) {
+                continue;
+            }
+
+            if (definition.defaultValue !== undefined) {
+                slots[key] = typeof definition.defaultValue === 'function'
+                    ? definition.defaultValue()
+                    : definition.defaultValue;
+                continue;
+            }
+
+            if (definition.defaultToday) {
+                slots[key] = todayPeriod();
+                continue;
+            }
+
+            if (definition.defaultSelf && (ROLE === 'medico' || ROLE === 'recepcionista_medico')) {
+                const resolved = await resolveMedico('', { api: apiFetch, role: ROLE, panel: PANEL });
+
+                if (resolved.value) {
+                    slots[key] = resolved.value;
+                } else if (resolved.candidates) {
+                    candidates[key] = resolved.candidates;
+                }
+            }
+        }
+    };
+
+    const askSlot = (capability, key) => {
+        const definition = capability.slots[key];
+        const hint = definition.hint
+            ? `<br><small class="ai-hint">${escapeHtml(definition.hint)}</small>`
+            : '';
+
+        addMessage(
+            'bot',
+            `${escapeHtml(definition.ask || '¿Me das ese dato?')}${hint}` +
+            '<br><small class="ai-hint">Escribe "cancelar" para empezar de nuevo.</small>'
+        );
+    };
+
+    const beginChoice = (capability, slots, key, candidates) => {
+        state.pending = null;
+        state.choice = { cap: capability, slots, key, candidates };
+        const definition = capability.slots[key];
+        const labels = {
+            medico: 'el médico',
+            paciente: 'el paciente',
+            especialidad: 'la especialidad',
+            hora: 'la hora',
+            cita: 'la cita',
+        };
+        const label = definition.label || labels[key] || 'ese dato';
+
+        addMessage(
+            'bot',
+            `Encontré varias opciones para <strong>${escapeHtml(label)}</strong>. ¿Cuál es?`
+        );
+
+        addChips(
+            candidates.slice(0, 12).map((candidate) => ({
+                label: nameOfCandidate(candidate, key),
+                value: candidate,
+            })),
+            (chosen) => {
+                state.choice = null;
+                slots[key] = chosen;
+                continueWith(capability, slots).catch((error) => {
+                    addMessage('bot', `<span class="ai-error">${escapeHtml(errorMessage(error))}</span>`);
+                });
+            }
+        );
+    };
+
+    const nameOfCandidate = (candidate, key) => {
+        if (key === 'medico') {
+            return candidate.nombre_completo
+                || [candidate.nombres, candidate.apellidos].filter(Boolean).join(' ')
+                || 'Médico';
+        }
+
+        if (key === 'paciente') {
+            const name = candidate.nombre_completo
+                || [candidate.nombres, candidate.apellidos].filter(Boolean).join(' ')
+                || 'Paciente';
+
+            return candidate.ci ? `${name} · CI ${candidate.ci}` : name;
+        }
+
+        if (key === 'especialidad') {
+            return candidate.nombre || 'Especialidad';
+        }
+
+        if (key === 'hora') {
+            return formatTimeValue(candidate) || String(candidate);
+        }
+
+        if (key === 'cita') {
+            const paciente = candidate.paciente?.nombre_completo
+                || [candidate.paciente?.nombres, candidate.paciente?.apellidos].filter(Boolean).join(' ');
+
+            return `${formatDateNumeric(candidate.fecha)} · ${formatTimeValue(candidate.hora_inicio ?? candidate.hora)} · ${paciente || 'Paciente'}`;
+        }
+
+        return candidate.nombre || candidate.codigo || String(candidate);
+    };
+
+    const continueWith = async (capability, slots, knownCandidates = {}) => {
+        const candidates = { ...knownCandidates };
+        await applyDefaults(capability, slots, candidates);
+
+        if (typeof capability.prepare === 'function') {
+            const prepared = await capability.prepare({
+                api: apiFetch,
+                role: ROLE,
+                panel: PANEL,
+                slots,
+                candidates,
+                today: TODAY,
+            });
+
+            if (prepared?.notice) {
+                addMessage('bot', escapeHtml(prepared.notice));
+            }
+
+            if (prepared?.stop) {
+                if (prepared.message) {
+                    addMessage('bot', escapeHtml(prepared.message));
+                }
+
+                state.pending = null;
+                return;
+            }
+        }
+
+        const missing = requirementsOf(capability, slots).filter((key) => !slots[key]);
+
+        if (missing.length > 0) {
+            const key = missing[0];
+
+            if (candidates[key]) {
+                beginChoice(capability, slots, key, candidates[key]);
+                return;
+            }
+
+            state.pending = { cap: capability, slots, missing };
+            askSlot(capability, key);
+            return;
+        }
+
+        // El usuario mencionó una entidad ambigua (p. ej. "citas de Juan" con
+        // varios Juanes): se pregunta aunque el dato fuera opcional.
+        const ambiguous = Object.keys(candidates).find((key) => !slots[key]);
+
+        if (ambiguous) {
+            beginChoice(capability, slots, ambiguous, candidates[ambiguous]);
             return;
         }
 
         state.pending = null;
-        generar(pedido);
+        await execute(capability, slots);
     };
 
-    /* Responde al turno siguiente cuando hay un pedido a medio completar - */
+    const startCapability = async (capability, raw) => {
+        const slots = {};
+        const candidates = {};
+        const notFound = {};
 
-    const manejarPendiente = async (texto) => {
-        const pedido = state.pending;
+        for (const [key, definition] of Object.entries(capability.slots || {})) {
+            const result = await slotValue(capability, key, definition, raw);
 
-        if (pedido.etapa === 'formato') {
-            const formato = detectarFormatoExplicito(texto);
+            if (!result) {
+                continue;
+            }
 
-            if (!formato) {
-                addMessage('bot', 'No reconocí el formato. Responde "PDF" o "CSV", por favor.');
+            if (result.candidates) {
+                candidates[key] = result.candidates;
+                continue;
+            }
+
+            if (result.value !== null && result.value !== undefined && result.value !== '') {
+                slots[key] = result.value;
+            }
+
+            if (result.notFound) {
+                notFound[key] = result.message;
+            }
+        }
+
+        // Solo avisamos "no encontrado" cuando el dato era obligatorio: si el
+        // usuario mencionó de pasada a un médico que no existe, la consulta
+        // general sigue funcionando sin ese filtro.
+        requirementsOf(capability, slots)
+            .filter((key) => notFound[key])
+            .forEach((key) => addMessage('bot', escapeHtml(notFound[key])));
+
+        // Algunas acciones necesitan separar el mensaje en dos partes (por
+        // ejemplo "la cita de mañana" vs "al viernes" al reprogramar).
+        if (typeof capability.parseOverrides === 'function') {
+            const overrides = await capability.parseOverrides(raw, {
+                role: ROLE,
+                panel: PANEL,
+                today: TODAY,
+            });
+
+            if (overrides) {
+                (overrides.clear || []).forEach((key) => {
+                    delete slots[key];
+                    delete candidates[key];
+                    delete notFound[key];
+                });
+
+                Object.assign(slots, overrides.set || {});
+            }
+        }
+
+        await continueWith(capability, slots, candidates);
+    };
+
+    /* Ejecución ------------------------------------------------------------ */
+
+    const errorMessage = (error) => {
+        if (error?.code === 'SLOT_TAKEN') {
+            return 'Ese horario acaba de ocuparse. Intenta con otro.';
+        }
+
+        if (error?.code === 'NOT_ELIGIBLE') {
+            return 'La especialidad no está disponible para ese paciente.';
+        }
+
+        if (error?.code === 'PATIENT_INACTIVE') {
+            return 'El paciente está inactivo y no puede agendar nuevas citas.';
+        }
+
+        if (error?.code === 'INVALID_STATE') {
+            return error?.message || 'La cita ya no permite esa acción en su estado actual.';
+        }
+
+        if (error?.status === 403) {
+            return 'Tu perfil no tiene acceso a esa acción.';
+        }
+
+        if (error?.status === 404) {
+            return 'No encontré ese registro. Puede que ya no esté disponible.';
+        }
+
+        const field = Object.values(error?.fields || {})[0];
+
+        return field || error?.message || 'No pude completar la acción en este momento.';
+    };
+
+    const runCapability = async (capability, slots, label = 'Consultando') => {
+        const thinking = addThinking(label);
+
+        try {
+            const [view] = await Promise.all([
+                capability.run({
+                    api: apiFetch,
+                    role: ROLE,
+                    panel: PANEL,
+                    slots,
+                    today: TODAY,
+                }),
+                delay(260),
+            ]);
+
+            thinking.replaceWith(renderView(view));
+        } catch (error) {
+            thinking.replaceWith(
+                `<span class="ai-error">${escapeHtml(errorMessage(error))}</span>`
+            );
+        }
+    };
+
+    const askConfirmation = (capability, slots) => {
+        const view = typeof capability.confirm === 'function'
+            ? capability.confirm({ slots, role: ROLE, panel: PANEL })
+            : { title: 'Confirmar acción', items: [] };
+        const bubble = addMessage('bot ai-msg-rich', renderView({ kind: 'confirm', ...view }));
+        const token = Symbol('confirm');
+
+        state.pending = null;
+        state.confirmation = { capability, slots, bubble, token };
+
+        bubble.querySelector('[data-ai-confirm]')?.addEventListener('click', () => {
+            if (state.confirmation?.token !== token) {
                 return;
             }
 
-            continuarPedido({ ...pedido, formato });
+            state.confirmation = null;
+            bubble.className = 'ai-msg ai-msg-bot';
+            bubble.innerHTML = '<p class="ai-muted">Confirmado. Guardando el cambio…</p>';
+            runCapability(capability, slots, 'Guardando');
+        });
+
+        bubble.querySelector('[data-ai-cancel]')?.addEventListener('click', () => {
+            if (state.confirmation?.token !== token) {
+                return;
+            }
+
+            state.confirmation = null;
+            bubble.className = 'ai-msg ai-msg-bot';
+            bubble.innerHTML = '<p class="ai-muted">Acción cancelada. No se guardó ningún cambio.</p>';
+            scrollToEnd();
+        });
+
+        scrollToEnd();
+    };
+
+    const discardConfirmation = () => {
+        const current = state.confirmation;
+
+        if (!current) {
             return;
         }
 
-        if (pedido.etapa === 'periodo') {
-            const periodo = detectarPeriodoExplicito(texto);
+        state.confirmation = null;
+        current.bubble.className = 'ai-msg ai-msg-bot';
+        current.bubble.innerHTML = '<p class="ai-muted">Confirmación descartada. No se guardó ningún cambio.</p>';
+    };
 
-            if (!periodo) {
-                addMessage(
-                    'bot',
-                    'No logré interpretar ese período. Intenta con "hoy", "la última semana", "el último mes", ' +
-                    'o un rango como "del 1 al 15 de noviembre".'
-                );
-                return;
-            }
-
-            continuarPedido({ ...pedido, periodo });
+    const execute = async (capability, slots) => {
+        if (capability.write === true) {
+            askConfirmation(capability, slots);
             return;
         }
 
-        if (pedido.etapa === 'medico') {
-            const medico = await buscarMedicoPorNombre(texto);
-
-            if (!medico) {
-                addMessage('bot', 'No encontré a ese médico. ¿Puedes darme el nombre o apellido completo?');
-                return;
-            }
-
-            continuarPedido({ ...pedido, medico });
-        }
+        await runCapability(
+            capability,
+            slots,
+            capability.id === 'reporte_generar' ? 'Generando' : 'Consultando'
+        );
     };
 
-    /* Primer mensaje de una solicitud nueva -------------------------------- */
+    /* Turnos ---------------------------------------------------------------- */
 
-    const procesarMensaje = async (textoOriginal) => {
-        const texto = textoOriginal.toLowerCase();
+    const pickCandidate = async (raw) => {
+        const choice = state.choice;
+        const text = normalize(raw);
+
+        const match = choice.candidates.find((candidate) => {
+            const name = normalize(nameOfCandidate(candidate, choice.key));
+            const code = normalize(candidate.ci || candidate.codigo || '');
+
+            return name.includes(text) || (code !== '' && code.includes(text));
+        });
+
+        if (!match) {
+            addMessage('bot', 'No reconocí esa opción. Elige una de la lista o escribe el nombre completo.');
+            return;
+        }
+
+        state.choice = null;
+        choice.slots[choice.key] = match;
+        await continueWith(choice.cap, choice.slots);
+    };
+
+    const fillPending = async (raw) => {
+        const pending = state.pending;
+        const key = pending.missing[0];
+        const definition = pending.cap.slots[key];
+        const result = await slotValue(pending.cap, key, definition, raw, true);
+
+        if (result?.candidates) {
+            beginChoice(pending.cap, pending.slots, key, result.candidates);
+            return;
+        }
+
+        if (result?.notFound) {
+            addMessage('bot', escapeHtml(result.message || 'No encontré ese dato. ¿Puedes darme más detalle?'));
+            askSlot(pending.cap, key);
+            return;
+        }
+
+        if (!result || result.value === null || result.value === undefined || result.value === '') {
+            addMessage('bot', 'No logré interpretar ese dato.');
+            askSlot(pending.cap, key);
+            return;
+        }
+
+        pending.slots[key] = result.value;
+        pending.missing.shift();
+
+        if (pending.missing.length > 0) {
+            askSlot(pending.cap, pending.missing[0]);
+            return;
+        }
+
+        // Volvemos al flujo normal para que `prepare` valide el dato recién
+        // escrito (por ejemplo, que la hora siga teniendo cupo).
+        const capability = pending.cap;
+        state.pending = null;
+        await continueWith(capability, pending.slots);
+    };
+
+    const process = async (raw) => {
+        discardConfirmation();
+
+        const text = normalize(raw);
+        const command = text.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+
+        if (RESET.test(command)) {
+            state.pending = null;
+            state.choice = null;
+            addMessage('bot', 'Listo, empezamos de nuevo. ¿Qué necesitas?');
+            return;
+        }
+
+        if (HELP.test(command)) {
+            showHelp();
+            return;
+        }
+
+        if (state.choice) {
+            await pickCandidate(raw);
+            return;
+        }
 
         if (state.pending) {
-            await manejarPendiente(texto);
+            await fillPending(raw);
             return;
         }
 
-        if (!esSolicitudReporte(texto)) {
-            const saludo = /hola|buenas|buenos d[ií]as|buenas tardes/.test(texto);
-            addMessage(
-                'bot',
-                saludo
-                    ? 'Hola de nuevo. Mi única función es generar reportes en PDF o CSV. ¿Cuál necesitas?'
-                    : 'Por ahora solo puedo ayudarte a generar reportes (no soy un asistente de propósito general). ¿Qué reporte necesitas?'
-            );
+        if (GREETING.test(command)) {
+            greet();
             return;
         }
 
-        const tipo = detectarTipo(texto);
+        const capability = matchCapability(raw, CAPABILITIES);
 
-        if (!tipo) {
-            responderLimitacion();
+        if (!capability) {
+            showFallback();
             return;
         }
 
-        const formato = detectarFormatoExplicito(texto);
-        const periodo = tipo === 'agenda-diaria' ? null : detectarPeriodoExplicito(texto);
-        const medico = tipo === 'agenda-diaria' ? await buscarMedicoPorNombre(texto) : null;
-
-        continuarPedido({ tipo, formato, periodo, medico });
+        await startCapability(capability, raw);
     };
 
     const enviar = async (texto) => {
-        const limpio = texto.trim();
+        const limpio = String(texto || '').trim();
 
         if (limpio === '' || state.busy) {
             return;
@@ -387,7 +791,9 @@ export default function initAiAssistant() {
         state.busy = true;
 
         try {
-            await procesarMensaje(limpio);
+            await process(limpio);
+        } catch (error) {
+            addMessage('bot', `<span class="ai-error">${escapeHtml(errorMessage(error))}</span>`);
         } finally {
             state.busy = false;
         }
@@ -404,7 +810,7 @@ export default function initAiAssistant() {
         enviar(input.value);
     });
 
-    /* Dictado por voz (solo transcribe a texto, no se sube audio) -------- */
+    /* Dictado por voz (solo transcribe a texto, no se sube audio) ---------- */
 
     const SpeechRecognitionImpl = window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -452,7 +858,7 @@ export default function initAiAssistant() {
             const mensaje = MENSAJES_ERROR[event.error] ?? `No pude usar el micrófono (${event.error}).`;
 
             if (mensaje) {
-                addMessage('bot', mensaje);
+                addMessage('bot', escapeHtml(mensaje));
             }
         });
 
@@ -474,6 +880,13 @@ export default function initAiAssistant() {
             }
         });
     }
+
+    // Cierra el modal con Escape (el chat no usa el cierre global de modales).
+    modal.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+            closeModal(modal);
+        }
+    });
 }
 
 initAiAssistant();

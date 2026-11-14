@@ -1,13 +1,26 @@
 <?php
 /**
- * Botón flotante y modal del asistente "Vida IA" (solo super_admin).
+ * Botón flotante y modal del asistente "Vida IA".
  *
- * No es IA real: es una animación de "pensando" seguida de una llamada a los
- * endpoints de reportes que ya existen (/api/reportes/{tipo}/pdf|csv). Ver
- * public/assets/panel/js/ai-assistant.js.
+ * No es un LLM: es un motor de intenciones propio que consulta la API real
+ * con la sesión del usuario. Las capacidades se filtran por rol y por las
+ * secciones visibles del sidebar (`$panelMenuData`, definido en menu.php).
+ * Ver public/assets/panel/js/ai-assistant.js y public/assets/panel/js/ai/.
  */
+
+$asistenteRol = (string) ($rol ?? '');
+$asistenteRolLabel = ($roles ?? [])[$asistenteRol] ?? 'Panel';
+$asistenteMenu = $panelMenuData ?? [];
 ?>
-<button class="ai-chat-fab" type="button" data-ai-chat-open aria-haspopup="dialog" aria-controls="modal-ai-asistente" aria-label="Abrir Vida IA, asistente de reportes">
+<script>
+    window.PANEL = window.PANEL || {};
+    window.PANEL.menu = <?= json_encode(
+        $asistenteMenu,
+        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+    ) ?>;
+</script>
+
+<button class="ai-chat-fab" type="button" data-ai-chat-open aria-haspopup="dialog" aria-controls="modal-ai-asistente" aria-label="Abrir Vida IA, asistente del panel">
     <svg class="icon" aria-hidden="true"><use href="#i-robot"></use></svg>
 </button>
 
@@ -21,7 +34,7 @@
                 </span>
                 <div>
                     <h2 id="ai-chat-title">Vida IA</h2>
-                    <small>Asistente de reportes</small>
+                    <small>Asistente del panel · <?= e($asistenteRolLabel) ?></small>
                 </div>
             </div>
             <button class="modal-close" type="button" data-modal-close aria-label="Cerrar">
@@ -35,7 +48,7 @@
             <button class="ai-chat-mic" type="button" data-ai-chat-mic aria-label="Dictar por voz">
                 <svg class="icon" aria-hidden="true"><use href="#i-mic"></use></svg>
             </button>
-            <input type="text" data-ai-chat-input placeholder="Escribe o dicta tu solicitud…" autocomplete="off" maxlength="300">
+            <input type="text" data-ai-chat-input placeholder="Pregunta o dicta lo que necesitas…" autocomplete="off" maxlength="300">
             <button class="ai-chat-send" type="submit" aria-label="Enviar">
                 <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
             </button>

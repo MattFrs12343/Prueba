@@ -55,11 +55,14 @@ final class PagoApiController extends AdminApiController
         if ($medicoId !== null && $medicoIds !== null && !in_array($medicoId, $medicoIds, true)) {
             throw new HttpException(
                 403,
-                'No tienes permisos para consultar los pagos de este mAcdico.',
+                'No tienes permisos para consultar los pagos de este médico.',
                 [],
                 'FORBIDDEN'
             );
         }
+
+        $tipo = $this->textoOpcional($request->query('tipo'));
+        $estado = $this->textoOpcional($request->query('estado'));
 
         $paginacion = $this->pagination($request);
 
@@ -69,6 +72,8 @@ final class PagoApiController extends AdminApiController
                 'desde' => $desde,
                 'hasta' => $hasta,
                 'medico_ids' => $medicoIds,
+                'tipo' => $tipo,
+                'estado' => $estado,
             ], $paginacion['page'], $paginacion['per_page'])
         );
 

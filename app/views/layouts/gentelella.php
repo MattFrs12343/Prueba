@@ -35,6 +35,15 @@ $roles = [
 ];
 
 $rolEtiqueta = $roles[$rol] ?? 'Usuario';
+
+// Vida IA acompaña a todos los perfiles internos (el paciente queda fuera).
+$asistenteHabilitado = in_array($rol, [
+    'super_admin',
+    'admin',
+    'recepcionista',
+    'recepcionista_medico',
+    'medico',
+], true);
 $hoy = [
     'domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado',
 ][(int) date('w')] . ', ' . date('j') . ' de ' . [
@@ -75,7 +84,7 @@ $panelData = [
     <link rel="stylesheet" href="<?= e(asset('landing/css/base.css')) ?>">
     <link rel="stylesheet" href="<?= e(asset('panel/css/panel.css')) ?>">
     <link rel="stylesheet" href="<?= e(asset('panel/css/print.css')) ?>" media="print">
-    <?php if (in_array($rol, ['super_admin', 'recepcionista'], true)): ?>
+    <?php if ($asistenteHabilitado): ?>
         <link rel="stylesheet" href="<?= e(asset('panel/css/ai-assistant.css')) ?>">
     <?php endif; ?>
     <script>window.PANEL = <?= json_encode($panelData, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;</script>
@@ -234,7 +243,7 @@ $panelData = [
 
 <div class="toast-stack" data-toast-stack aria-live="polite" aria-atomic="false"></div>
 
-<?php if (in_array($rol, ['super_admin', 'recepcionista'], true)): ?>
+<?php if ($asistenteHabilitado): ?>
     <?php require app_path('views/partials/panel/ai-assistant.php'); ?>
 <?php endif; ?>
 
@@ -242,7 +251,7 @@ $panelData = [
 <?php if (!empty($script)): ?>
     <script type="module" src="<?= e(asset((string) $script)) ?>"></script>
 <?php endif; ?>
-<?php if (in_array($rol, ['super_admin', 'recepcionista'], true)): ?>
+<?php if ($asistenteHabilitado): ?>
     <script type="module" src="<?= e(asset('panel/js/ai-assistant.js')) ?>"></script>
 <?php endif; ?>
 </body>

@@ -523,6 +523,115 @@
     }
 }
 
+/* Ajustes móviles generales adicionales (solo pantallas pequeñas) ---------- */
+
+@media (max-width: 760px) {
+    .card-head {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 12px;
+    }
+
+    .card-head > div,
+    .card-head-tools,
+    .card-actions {
+        width: 100%;
+    }
+
+    .card-head-tools,
+    .card-actions,
+    .form-actions,
+    .actions-row,
+    .btn-group {
+        flex-wrap: wrap;
+    }
+
+    .form-actions > .btn,
+    .card-actions > .btn,
+    .card-head-tools > .btn {
+        flex: 1 1 auto;
+    }
+
+    .detail-grid,
+    .info-grid,
+    .stats-grid,
+    .summary-grid,
+    .grid-2,
+    .grid-3,
+    .grid-4,
+    .two-col,
+    .split-grid,
+    .form-grid {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+
+    .data-table {
+        min-width: 640px;
+    }
+
+    .table-wrap,
+    .table-responsive,
+    .table-container {
+        width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .filters-row,
+    .filter-row,
+    .search-row,
+    .inline-filters {
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    .filters-row > *,
+    .filter-row > *,
+    .search-row > *,
+    .inline-filters > * {
+        flex: 1 1 160px;
+        min-width: 0;
+    }
+}
+
+@media (max-width: 480px) {
+    .card-head {
+        gap: 10px;
+    }
+
+    .card-head h2 {
+        font-size: 1rem;
+    }
+
+    .form-actions {
+        flex-direction: column-reverse;
+        align-items: stretch;
+    }
+
+    .form-actions > .btn,
+    .card-actions > .btn,
+    .card-head-tools > .btn,
+    .page-actions .btn {
+        width: 100%;
+        flex: 1 1 100%;
+    }
+
+    .data-table {
+        min-width: 560px;
+        font-size: 12px;
+    }
+
+    .data-table th,
+    .data-table td {
+        padding: 10px 8px;
+    }
+
+    .empty-state,
+    .placeholder {
+        padding: 20px 14px;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     *,
     *::before,

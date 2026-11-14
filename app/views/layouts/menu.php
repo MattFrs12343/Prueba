@@ -84,6 +84,22 @@ $medicoIds = array_values(array_filter(
     array_map('intval', (array) ($user['medico_ids'] ?? [])),
     static fn (int $id): bool => $id > 0
 ));
+
+// Se expone al layout (y a Vida IA) la misma estructura que ve el usuario.
+// Así el asistente nunca ofrece una sección que el sidebar no muestre.
+$panelMenuData = [];
+
+foreach ($grupos as $grupo => $items) {
+    foreach ($items as [$clave, $etiqueta, $ruta, $icono]) {
+        $panelMenuData[] = [
+            'key' => $clave,
+            'label' => $etiqueta,
+            'group' => $grupo,
+            'url' => url($ruta),
+            'icon' => $icono,
+        ];
+    }
+}
 ?>
 <nav class="sidebar-nav" aria-label="Navegación del panel">
     <?php foreach ($grupos as $grupo => $items): ?>
