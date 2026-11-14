@@ -121,6 +121,11 @@ export default function initAiAssistant() {
     };
 
     const delay = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
+    const THINKING_DELAY_MIN = 1100;
+    const THINKING_DELAY_MAX = 2200;
+    const thinkingDelay = () => Math.round(
+        THINKING_DELAY_MIN + Math.random() * (THINKING_DELAY_MAX - THINKING_DELAY_MIN)
+    );
 
     const todayPeriod = () => ({ desde: TODAY, hasta: TODAY, etiqueta: 'de hoy', tipo: 'dia' });
 
@@ -604,11 +609,14 @@ export default function initAiAssistant() {
                     slots,
                     today: TODAY,
                 }),
-                delay(260),
+                delay(thinkingDelay()),
             ]);
 
             thinking.replaceWith(renderView(view));
         } catch (error) {
+            // Mantiene una pausa breve también ante errores para que la respuesta
+            // no cambie de forma instantánea.
+            await delay(450);
             thinking.replaceWith(
                 `<span class="ai-error">${escapeHtml(errorMessage(error))}</span>`
             );
